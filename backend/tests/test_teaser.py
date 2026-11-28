@@ -254,3 +254,55 @@ def test_public_link_waits_for_its_teaser(adult, monkeypatch):
     assert client.get(f"/api/public/s/{token}").json()["ready"] is False
     r = client.get(f"/api/public/s/{token}/video")
     assert r.status_code == 503 and r.headers.get("retry-after") == "10"
+
+
+def test_prune_keeps_live_clips_drops_ended_and_old_previews(tmp_path, monkeypatch):
+    import os
+    import time
+    monkeypatch.setattr(teaser, "cache_dir", lambda: tmp_path)
+    names = ["live-old", "live-new", "ended", "preview-new", "preview-old", "build.tmp", "dead-build.tmp"]
+    for n in names:
+        (tmp_path / f"{n}.mp4").write_bytes(b"x")
+
+    def age(n, days):
+        t = time.time() - days * 86400
+        os.utime(tmp_path / f"{n}.mp4", (t, t))
+    age("live-old", 50)
+    age("preview-old", 3)
+    age("dead-build.tmp", 2)
+    gone = teaser.prune(keep={"live-old", "live-new"}, dead={"ended"})
+    left = sorted(p.stem for p in tmp_path.glob("*.mp4"))
+    assert left == ["build.tmp", "live-new", "preview-new"] and gone == 4
+
+
+def test_revoking_a_teaser_link_deletes_its_clip_unless_another_link_shows_it(adult, monkeypatch, tmp_path):
+    from datetime import datetime, timedelta, timezone
+    from tests.test_movie_genres import _add
+    from app.routers import shares
+    client, Session, media, bel = adult
+    monkeypatch.setattr(teaser, "cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(teaser, "start", lambda *a: "k")
+    vid = _add(bel / "Scene.mp4")
+    path = bel / "Scene.mp4"
+
+    def link(starts):
+        r = client.post("/api/shares", json={"kind": "video", "id": vid, "teaser": {"starts": starts}})
+        assert r.status_code == 201
+        return r.json()["id"]
+    a, b = link([10, 20]), link([10, 20])
+    clip = teaser.path_for(vid, str(path), [10.0, 20.0])
+    clip.write_bytes(b"x")
+    assert client.delete(f"/api/shares/{a}").status_code == 200
+    assert clip.exists()                                   # link b still shows it
+    assert client.delete(f"/api/shares/{b}").status_code == 200
+    assert not clip.exists()                               # last link revoked: gone now
+
+    c = link([30])
+    other = teaser.path_for(vid, str(path), [30.0])
+    other.write_bytes(b"x")
+    with Session() as s:
+        row = s.get(ShareLink, c)
+        row.expires_at = datetime.now(timezone.utc) - timedelta(hours=1)
+        s.commit()
+        assert shares.clean_teasers(s) == 1
+    assert not other.exists()                              # expired link: gone at the nightly clean

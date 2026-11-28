@@ -183,18 +183,55 @@ def revoke_share(share_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Not found")
     s.revoked_at = _now()
     db.commit()
+    gone = _clip_key(db, s)
+    if gone and gone not in _active_clip_keys(db):     # no other live link shows the same clip
+        from ..services.media import teaser
+        (teaser.cache_dir() / f"{gone}.mp4").unlink(missing_ok=True)
     return {"ok": True}
+
+
+def _clip_key(db: Session, s: ShareLink) -> str | None:
+    """The cache key of a teaser link's clip, or None (not a teaser, or the file's gone)."""
+    from ..services.media import teaser
+    starts = _starts(s)
+    if s.kind != "video" or not starts:
+        return None
+    row = _video(db, s.target_id)
+    if row is None:
+        return None
+    try:
+        return teaser.key(s.target_id, row["path"], starts)
+    except OSError:
+        return None
+
+
+def _active_clip_keys(db: Session) -> set[str]:
+    now = _now()
+    rows = db.query(ShareLink).filter(ShareLink.clip.isnot(None), ShareLink.revoked_at.is_(None)).all()
+    return {k for s in rows if s.expires_at is None or s.expires_at > now
+            for k in [_clip_key(db, s)] if k}
+
+
+def clean_teasers(db: Session) -> int:
+    """Clips behind live links stay (until 45 days unplayed); clips of revoked or expired
+    links go now; clips that were only previewed go after 2 days."""
+    from ..services.media import teaser
+    now = _now()
+    keep = _active_clip_keys(db)
+    ended = db.query(ShareLink).filter(ShareLink.clip.isnot(None),
+                                       (ShareLink.revoked_at.isnot(None)) | (ShareLink.expires_at <= now)).all()
+    dead = {k for s in ended for k in [_clip_key(db, s)] if k} - keep
+    return teaser.prune(keep=keep, dead=dead)
 
 
 def purge(db: Session) -> int:
     """Forget links that expired or were revoked over 30 days ago."""
     cut = _now() - timedelta(days=30)
+    clean_teasers(db)                          # before forgetting the links that say which clips died
     n = db.query(ShareLink).filter((ShareLink.revoked_at < cut) | (ShareLink.expires_at < cut)).delete(
         synchronize_session=False)
     db.commit()
     from ..services import music_covers
-    from ..services.media import teaser
-    teaser.prune()
     music_covers.prune()
     return n
 

@@ -234,17 +234,32 @@ def remove(file_id: int, path: str | None, starts: list[float]) -> None:
         pass
 
 
-def prune(days: int = 45) -> int:
-    """Forget teasers nobody has played for a while (served ones are touched, and a
-    missing one is rebuilt on demand)."""
+def prune(days: int = 45, keep: set[str] | None = None, dead: set[str] | None = None,
+          preview_days: int = 2) -> int:
+    """Delete teasers that aren't needed. ``keep`` holds the keys of clips behind active
+    links: those go only when nobody has played them for ``days`` (served ones are
+    touched, and a missing one is rebuilt on demand). ``dead`` holds keys of clips whose
+    links were revoked or expired: they go now. Anything else was only previewed and
+    goes after ``preview_days``. With ``keep`` None, only the ``days`` rule applies."""
     import time
     folder, n = cache_dir(), 0
     if not folder.is_dir():
         return 0
-    cut = time.time() - days * 86400
+    now = time.time()
     for f in folder.glob("*.mp4"):
         try:
-            if f.stat().st_mtime < cut:
+            age = now - f.stat().st_mtime
+            if f.name.endswith(".tmp.mp4"):            # a build that died: give live ones a day
+                gone = age > 86400
+            elif keep is None:
+                gone = age > days * 86400
+            elif f.stem in keep:
+                gone = age > days * 86400
+            elif dead and f.stem in dead:
+                gone = True
+            else:
+                gone = age > preview_days * 86400
+            if gone:
                 f.unlink()
                 n += 1
         except OSError:

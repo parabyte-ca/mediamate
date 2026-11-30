@@ -128,3 +128,48 @@ def test_api(Session):
         assert client.get("/api/insights?days=0").status_code == 422
     finally:
         app.dependency_overrides.pop(get_db, None)
+
+
+def test_figures_survive_clearing_finished_jobs(Session):
+    """Activity → Clear finished deletes media_jobs rows; Insights must keep them."""
+    with Session() as db:
+        seed(db)
+        before = insights.compute(db, days=7)
+        db.execute(text("DELETE FROM media_jobs"))          # what Clear finished does to done jobs
+        db.execute(text("DELETE FROM media_files WHERE id=1"))  # and removing the file
+        db.commit()
+        after = insights.compute(db, days=7)
+    for key in ("saved_bytes_period", "encodes_period"):
+        assert after["totals"][key] == before["totals"][key] == (700 if key == "saved_bytes_period" else 2)
+    assert after["savings_by_day"] == before["savings_by_day"]
+    assert after["speed"] == before["speed"] and len(after["speed"]) == 2
+    assert [x["saved_bytes"] for x in after["top_savings"]] == [999, 600, 100]
+    assert after["top_savings"][1]["filename"] == "a.mkv"
+
+
+def test_sync_is_idempotent(Session):
+    with Session() as db:
+        seed(db)
+        assert insights.sync_history(db) == 3              # the three done encodes, not the failed one
+        assert insights.sync_history(db) == 0
+        assert db.execute(text("SELECT COUNT(*) FROM encode_history")).scalar() == 3
+
+
+def test_worker_records_each_encode(tmp_path, monkeypatch):
+    """store.record_encode keeps the encode with its encoder and timings."""
+    from app.services.media import store
+    engine = create_engine(f"sqlite:///{tmp_path / 'w.db'}", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(store, "_engine", lambda: engine)
+    with engine.begin() as c:
+        c.execute(text("INSERT INTO media_files (id, path, filename, size_bytes) VALUES (5, '/m/x.mkv', 'x.mkv', 300)"))
+        c.execute(text("INSERT INTO media_jobs (id, file_id, job_type, status, started_at, finished_at, encoder,"
+                       " media_seconds) VALUES (9, 5, 'encode', 'done', '2026-11-01T10:00:00+00:00',"
+                       " '2026-11-01T10:30:00+00:00', 'nvenc', 3600)"))
+    store.record_encode(9, 5, "x.mkv", 1000, 300)
+    store.record_encode(9, 5, "x.mkv", 1000, 300)          # once only
+    with engine.connect() as c:
+        rows = c.execute(text("SELECT job_id, filename, before_bytes, after_bytes, saved_bytes, encoder,"
+                              " media_seconds FROM encode_history")).all()
+    assert [tuple(r) for r in rows] == [(9, "x.mkv", 1000, 300, 700, "nvenc", 3600.0)]
+    engine.dispose()

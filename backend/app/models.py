@@ -424,6 +424,24 @@ class MediaJob(Base):
     media_seconds = Column(Float, nullable=True)
 
 
+class EncodeHistory(Base):
+    """One finished encode, kept for Insights. Unlike media_jobs rows, these survive
+    Activity → Clear finished, removing a file and purging missing files."""
+    __tablename__ = "encode_history"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    job_id = Column(Integer, unique=True, nullable=True)   # the media_jobs row it came from
+    file_id = Column(Integer, nullable=True, index=True)
+    filename = Column(String)
+    before_bytes = Column(BigInteger, default=0)
+    after_bytes = Column(BigInteger, default=0)
+    saved_bytes = Column(BigInteger, default=0)
+    encoder = Column(String, nullable=True)                # cpu | nvenc
+    media_seconds = Column(Float, nullable=True)
+    started_at = Column(String)
+    finished_at = Column(String, index=True)
+
+
 class Journey(Base):
     """One item's trip through MediaMate (found → download → encode/split/trim → …).
 

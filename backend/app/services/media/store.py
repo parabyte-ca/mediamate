@@ -346,6 +346,25 @@ def update_job_progress(job_id: int, progress_pct: float, log_tail: str = None,
         })
 
 
+def record_encode(job_id: int, file_id: int, filename: str, before: int, after: int) -> None:
+    """Keep a finished encode in encode_history (for Insights). Never raises."""
+    try:
+        with connect() as conn:
+            job = _one(conn.execute("SELECT encoder, media_seconds, started_at, finished_at FROM media_jobs"
+                                    " WHERE id=:id", {"id": job_id})) or {}
+            conn.execute(
+                "INSERT OR IGNORE INTO encode_history (job_id, file_id, filename, before_bytes, after_bytes,"
+                " saved_bytes, encoder, media_seconds, started_at, finished_at)"
+                " VALUES (:j, :f, :n, :b, :a, :s, :e, :m, :st, :fi)",
+                {"j": job_id, "f": file_id, "n": filename, "b": before, "a": after,
+                 "s": max(0, (before or 0) - (after or 0)), "e": job.get("encoder"),
+                 "m": job.get("media_seconds"), "st": job.get("started_at"),
+                 "fi": job.get("finished_at") or _now()})
+    except Exception:  # noqa: BLE001 - history must never break an encode
+        import logging
+        logging.getLogger(__name__).exception("Couldn't record encode history for job %s", job_id)
+
+
 def set_job_stats(job_id: int, encoder: str, media_seconds: float | None) -> None:
     """Record which encoder a job used and how many seconds of video it processed."""
     with connect() as conn:

@@ -108,6 +108,17 @@ async def lifespan(app: FastAPI):
     finally:
         db.close()
 
+    db = SessionLocal()
+    try:
+        from .services import insights as _insights
+        added = _insights.sync_history(db)
+        if added:
+            logging.getLogger(__name__).info("Copied %d finished encode(s) into the encode history", added)
+    except Exception:
+        logging.getLogger(__name__).exception("Encode history backfill failed")
+    finally:
+        db.close()
+
     def _music_added_backfill():
         db = SessionLocal()
         try:

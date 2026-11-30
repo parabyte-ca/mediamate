@@ -627,9 +627,7 @@ def plan_steps(db: Session, journey_id: int) -> list[dict]:
 def _encode_ratio(db: Session) -> float:
     """Average share of size saved by finished encodes, or a typical default."""
     row = db.execute(text(
-        "SELECT SUM(j.saved_bytes), SUM(f.size_bytes + j.saved_bytes) FROM media_jobs j"
-        " JOIN media_files f ON f.id = j.file_id"
-        " WHERE j.job_type='encode' AND j.status='done' AND j.saved_bytes > 0"
+        "SELECT SUM(saved_bytes), SUM(before_bytes) FROM encode_history WHERE saved_bytes > 0"
     )).first()
     if row and row[0] and row[1]:
         return max(0.0, min(0.9, row[0] / row[1]))

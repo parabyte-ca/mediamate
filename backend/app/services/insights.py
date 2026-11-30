@@ -49,8 +49,26 @@ def _res_label(height) -> str:
     return "Lower / unknown"
 
 
+def sync_history(db: Session) -> int:
+    """Copy finished encodes still in media_jobs into encode_history (idempotent), so
+    nothing on record is missing from Insights even if it finished before the history
+    existed or recording it failed."""
+    n = db.execute(text(
+        "INSERT OR IGNORE INTO encode_history (job_id, file_id, filename, before_bytes, after_bytes,"
+        " saved_bytes, encoder, media_seconds, started_at, finished_at)"
+        " SELECT j.id, j.file_id, f.filename, COALESCE(f.size_bytes, 0) + COALESCE(j.saved_bytes, 0),"
+        " COALESCE(f.size_bytes, 0), COALESCE(j.saved_bytes, 0), j.encoder, j.media_seconds,"
+        " j.started_at, j.finished_at FROM media_jobs j LEFT JOIN media_files f ON f.id = j.file_id"
+        " WHERE j.job_type='encode' AND j.status='done'"
+        " AND j.id NOT IN (SELECT job_id FROM encode_history WHERE job_id IS NOT NULL)")).rowcount
+    db.commit()
+    return n or 0
+
+
 def compute(db: Session, days: int = 30) -> dict:
     from .pipeline import _encode_ratio
+
+    sync_history(db)
 
     days = max(1, min(int(days), 365))
     today = datetime.now().astimezone().date()
@@ -59,10 +77,10 @@ def compute(db: Session, days: int = 30) -> dict:
 
     # ── Savings per day (finished encodes) ──────────────────────────────────
     saved_by_day: dict[date, list[int]] = defaultdict(lambda: [0, 0])
+    # From encode_history, which outlives Activity → Clear finished (media_jobs rows don't).
     jobs = db.execute(text(
-        "SELECT j.saved_bytes, j.finished_at, j.started_at, j.encoder, j.media_seconds, f.filename,"
-        " f.size_bytes FROM media_jobs j LEFT JOIN media_files f ON f.id = j.file_id"
-        " WHERE j.job_type='encode' AND j.status='done'")).all()
+        "SELECT saved_bytes, finished_at, started_at, encoder, media_seconds, filename,"
+        " after_bytes AS size_bytes FROM encode_history")).all()
     for j in jobs:
         d = _local_day(j.finished_at)
         if d is not None and d >= first_day:

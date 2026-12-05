@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { CheckCircle2, Disc3, Download, Loader2, Plus, Search, Star } from "lucide-react";
-import { api, type BrowseMovie, type BrowseRelease, type BrowseShow, type DownloadPath } from "../api/client";
+import { api, isRestricted, type BrowseMovie, type BrowseRelease, type BrowseShow, type DownloadPath } from "../api/client";
 import Poster from "./Poster";
 import { fmtDate, fmtDay } from "../utils";
 
@@ -27,17 +27,20 @@ export function SaveToField({ kind, title, year, value, onChange }: {
 }) {
   const [paths, setPaths] = useState<DownloadPath[]>([]);
   const [auto, setAuto] = useState<{ folder: string | null; reason: string } | null>(null);
+  const hide = isRestricted();                       // kid/teen profiles: always Automatic
   useEffect(() => {
+    if (hide) return;
     api.paths.list().then((p) => setPaths(p.filter((x) => x.downloads !== false))).catch(() => {});
   }, []);
   useEffect(() => {
-    if (!title.trim()) { setAuto(null); return; }
+    if (hide || !title.trim()) { setAuto(null); return; }
     let live = true;
     const t = setTimeout(() => {
       api.watchlist.routePreview(kind, title, year).then((a) => live && setAuto(a)).catch(() => live && setAuto(null));
     }, 300);
     return () => { live = false; clearTimeout(t); };
-  }, [kind, title, year]);
+  }, [kind, title, year, hide]);
+  if (hide) return null;
   return (
     <div>
       <label htmlFor="save-to" className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">Download into</label>

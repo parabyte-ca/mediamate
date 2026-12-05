@@ -25,6 +25,7 @@ SECRETS = {
     "ui_password": "hunter2-ui",
     "tpdb_api_key": "tpdb-key-0123456789",
     "session_secret": "a" * 64,
+    "person_secret": "b" * 64,
     "vapid_private_key": "-----BEGIN PRIVATE KEY-----\nMIGHAgEA\n-----END PRIVATE KEY-----",
 }
 

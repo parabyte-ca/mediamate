@@ -31,6 +31,7 @@ SECRET_KEYS = frozenset({
 SERVER_ONLY_KEYS = frozenset({
     "session_secret",
     "vapid_private_key",
+    "person_secret",        # signs which person a device is (services/people.py)
 })
 
 

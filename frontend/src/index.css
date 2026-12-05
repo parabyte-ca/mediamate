@@ -34,3 +34,6 @@ html.dark {
   --viz-grid: rgb(var(--gray-800));
   --viz-hover: rgb(var(--blue-400) / 0.12);
 }
+
+/* Kid and teen profiles: hide controls that change things (the server refuses them anyway). */
+html[data-kid] [data-admin] { display: none !important; }

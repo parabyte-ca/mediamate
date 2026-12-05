@@ -555,6 +555,10 @@ class Person(Base):
     name = Column(String, nullable=False)
     color = Column(String, nullable=True)            # e.g. "#2563eb"
     is_owner = Column(Boolean, default=False)       # gets system alerts; can't be removed
+    # adult | teen (16–17: sees Mature, never adult content) | kid (under 16: no Mature).
+    # Teens and kids only get Calendar, Watchlist, Browse and Search (titles).
+    age_group = Column(String, default="adult", nullable=False, server_default="adult")
+    pin_hash = Column(String, nullable=True)        # adults: "salt$pbkdf2" (needed once kids exist)
     avatar = Column(LargeBinary, nullable=True)     # 256×256 JPEG
     avatar_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, server_default=func.now())

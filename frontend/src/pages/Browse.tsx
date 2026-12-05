@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Clapperboard, Loader2, Music, RefreshCw, Search, Sparkles, Star, Tv } from "lucide-react";
-import { api, type BrowseMovie, type BrowseRelease, type BrowseShow, type MovieList } from "../api/client";
+import { api, isRestricted, type BrowseMovie, type BrowseRelease, type BrowseShow, type MovieList } from "../api/client";
 import { AddShowDialog, MovieCard, ReleaseCard, ShowCard, useAddMovie } from "../components/TitleCards";
 import { fmtDay } from "../utils";
 
@@ -97,7 +97,7 @@ function SearchInstead({ type }: { type: "tv" | "movies" | "music" }) {
 export default function Browse() {
   const [params, setParams] = useSearchParams();
   const raw = params.get("type");
-  const type = raw === "movies" || raw === "music" ? raw : "tv";
+  const type = raw === "movies" || (raw === "music" && !isRestricted()) ? raw : "tv";
   const setType = (t: "tv" | "movies" | "music") => setParams(t === "tv" ? {} : { type: t }, { replace: true });
   return (
     <div className="px-4 py-6 sm:px-6">
@@ -112,7 +112,8 @@ export default function Browse() {
         </div>
         <SearchInstead type={type} />
         <div className="inline-flex rounded-lg border border-gray-200 dark:border-gray-700 p-0.5" role="tablist" aria-label="Browse">
-          {([["tv", "TV shows", Tv], ["movies", "Movies", Clapperboard], ["music", "Music", Music]] as const).map(([id, label, Icon]) => (
+          {([["tv", "TV shows", Tv], ["movies", "Movies", Clapperboard], ["music", "Music", Music]] as const)
+            .filter(([id]) => !(id === "music" && isRestricted())).map(([id, label, Icon]) => (
             <button key={id} role="tab" aria-selected={type === id} onClick={() => setType(id)}
               className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm ${type === id ? "bg-blue-600 text-white" : "text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800"}`}>
               <Icon className="h-4 w-4" />{label}

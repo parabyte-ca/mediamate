@@ -32,6 +32,7 @@ import {
   type WatchlistEpisode,
   type WatchlistItem,
 } from "../api/client";
+import { isRestricted } from "../api/client";
 import EpisodeGuide from "../components/EpisodeGuide";
 import FolderReviewDialog from "../components/FolderReviewDialog";
 import { Avatar, usePeople } from "../people";
@@ -171,7 +172,7 @@ function MovieCard({ item, profiles, selected, onToggleSelect, onToggle, onEdit,
     <div className={`min-w-0 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-4 shadow-sm transition-opacity ${item.enabled || done ? "" : "opacity-60"}`}>
       <div className="mb-3 flex items-start justify-between gap-2">
         <div className="flex min-w-0 items-start gap-2.5">
-          <input type="checkbox" checked={selected} onChange={onToggleSelect} onClick={(e) => e.stopPropagation()}
+          <input type="checkbox" data-admin checked={selected} onChange={onToggleSelect} onClick={(e) => e.stopPropagation()}
             aria-label={`Select ${item.title}`}
             className="mt-1 h-4 w-4 shrink-0 rounded border-gray-300 text-blue-600 focus:ring-blue-500" />
           <Poster url={item.poster_url} title={item.title} className="h-16 w-11" />
@@ -189,7 +190,7 @@ function MovieCard({ item, profiles, selected, onToggleSelect, onToggle, onEdit,
           </div>
         </div>
         {!done && (
-          <button onClick={onToggle} title={item.enabled ? "Pause" : "Resume"} aria-label={item.enabled ? "Pause" : "Resume"}
+          <button onClick={onToggle} data-admin title={item.enabled ? "Pause" : "Resume"} aria-label={item.enabled ? "Pause" : "Resume"}
             className={`flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full transition-colors ${item.enabled ? "text-green-500 hover:text-green-700" : "text-gray-300 dark:text-gray-600 hover:text-gray-500"}`}>
             {item.enabled ? <CheckCircle2 className="h-5 w-5" /> : <XCircle className="h-5 w-5" />}
           </button>
@@ -213,7 +214,7 @@ function MovieCard({ item, profiles, selected, onToggleSelect, onToggle, onEdit,
         )}
       </div>
 
-      <div className="flex gap-2">
+      <div className="flex gap-2" data-admin>
         <button onClick={searchNow} disabled={searching || busy}
           title={notOut ? `Not out digitally until ${fmtDay(item.release_date)}` : "Look for it now"}
           className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-gray-300 dark:border-gray-600 py-1.5 text-xs font-medium text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-50">
@@ -769,7 +770,7 @@ function WatchlistCard({ item, paths, profiles, scanning, selected, onToggleSele
       <div className="mb-3 flex items-start justify-between gap-2">
         <div className="flex items-start gap-2.5 min-w-0">
           <input
-            type="checkbox"
+            type="checkbox" data-admin
             checked={selected}
             onChange={onToggleSelect}
             onClick={(e) => e.stopPropagation()}
@@ -796,7 +797,7 @@ function WatchlistCard({ item, paths, profiles, scanning, selected, onToggleSele
           </div>
         </div>
         <button
-          onClick={onToggle}
+          onClick={onToggle} data-admin
           title={item.enabled ? "Disable" : "Enable"}
           className={`flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full transition-colors ${item.enabled ? "text-green-500 hover:text-green-700" : "text-gray-300 dark:text-gray-600 hover:text-gray-500"}`}
         >
@@ -843,7 +844,7 @@ function WatchlistCard({ item, paths, profiles, scanning, selected, onToggleSele
       </div>
 
       {/* Actions */}
-      <div className="flex gap-2">
+      <div className="flex gap-2" data-admin>
         <button
           onClick={onScan}
           disabled={scanning !== null}
@@ -1075,6 +1076,7 @@ export default function Watchlist() {
   const [addArtist, setAddArtist] = useState(false);
   const [toReview, setToReview] = useState(0);
   const [reviewOpen, setReviewOpen] = useState(false);
+  const restricted = isRestricted();
   const setTab = (t: Tab) => {
     try { localStorage.setItem(TAB_KEY, t); } catch { /* not remembered */ }
     setParams(t === "all" ? {} : { type: t }, { replace: true });
@@ -1088,6 +1090,10 @@ export default function Watchlist() {
 
   const load = async () => {
     setLoading(true);
+    if (restricted) {                               // kid/teen profiles: the list only
+      try { setItems(await api.watchlist.list(people.length > 1 ? who : "all")); } finally { setLoading(false); }
+      return;
+    }
     try {
       const [w, p, pr, st] = await Promise.all([
         api.watchlist.list(people.length > 1 ? who : "all"), api.paths.list(), api.profiles.list(), api.settings.get(),
@@ -1105,7 +1111,7 @@ export default function Watchlist() {
   // stay inside TVMaze's rate limit), stopping when everything has been tried or
   // TVMaze is unavailable. Shows it can't match are retried later, not every load.
   useEffect(() => {
-    if (loading || !items.some((i) => !i.poster_url)) return;
+    if (restricted || loading || !items.some((i) => !i.poster_url)) return;
     let cancelled = false;
     (async () => {
       for (let round = 0; round < 8 && !cancelled; round++) {
@@ -1254,7 +1260,7 @@ export default function Watchlist() {
             MediaMate downloads new episodes of these shows, each movie once it's out, and new albums by these artists.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className={`flex flex-wrap gap-2${restricted ? " hidden" : ""}`}>
           {items.length > 0 && (
             <label className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-gray-300 dark:border-gray-600 px-3 text-sm text-gray-600 dark:text-gray-400 cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-800">
               <input
@@ -1323,7 +1329,8 @@ export default function Watchlist() {
       {/* TV shows / Movies / Music (always shown, so Music is reachable on an empty watchlist) */}
       {(
         <div className="mb-3 flex max-w-full overflow-x-auto rounded-lg border border-gray-200 dark:border-gray-700 p-0.5 sm:inline-flex" role="tablist" aria-label="Show">
-          {([["all", "All", null], ["tv", "TV shows", Tv], ["movies", "Movies", Clapperboard], ["music", "Music", Music]] as const).map(([id, label, Icon]) => (
+          {([["all", "All", null], ["tv", "TV shows", Tv], ["movies", "Movies", Clapperboard], ["music", "Music", Music]] as const)
+            .filter(([id]) => !(restricted && id === "music")).map(([id, label, Icon]) => (
             <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
               className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1.5 text-sm font-medium sm:px-3 ${tab === id
                 ? "bg-blue-600 text-white" : "text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800"}`}>
@@ -1349,7 +1356,7 @@ export default function Watchlist() {
       )}
 
       {/* Bulk action bar */}
-      {selected.size > 0 && (
+      {selected.size > 0 && !restricted && (
         <div className="mb-4 flex items-center gap-3 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 px-4 py-3">
           <span className="text-sm font-medium text-blue-700 dark:text-blue-300">
             {selected.size} selected

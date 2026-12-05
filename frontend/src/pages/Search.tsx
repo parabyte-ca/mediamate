@@ -16,7 +16,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { api, type BrowseMovie, type BrowseShow, type DownloadPath, type DuplicateCheckResult, type TorrentResult, type WatchlistCreate } from "../api/client";
+import { api, isRestricted, type BrowseMovie, type BrowseShow, type DownloadPath, type DuplicateCheckResult, type TorrentResult, type WatchlistCreate } from "../api/client";
 import MusicSearch from "../components/MusicSearch";
 import { AddShowDialog, MovieCard, SaveToField, ShowCard, useAddMovie } from "../components/TitleCards";
 
@@ -284,7 +284,8 @@ const TYPE_KEY = "mm-search-type";
  *  Two tabs: Shows & movies (matching titles to add, then downloads) and Music. */
 export default function Search() {
   const [params, setParams] = useSearchParams();
-  const type = params.get("type") === "music" ? "music" : "video";
+  const restricted = isRestricted();                // kid/teen profiles: shows and movies, titles only
+  const type = params.get("type") === "music" && !restricted ? "music" : "video";
   // Remember the tab; a link with a query (e.g. "Find now" on a movie) decides for itself.
   useEffect(() => {
     if (params.get("type") || params.get("q")) return;
@@ -307,10 +308,11 @@ export default function Search() {
           <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">Search</h1>
           <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
             {type === "music" ? "Find an artist or album: play what you have, follow artists and add albums."
+              : restricted ? "Find a show or movie by name and add it to your watchlist."
               : "Find a show or movie by name: add it to your watchlist, or grab a download now."}
           </p>
         </div>
-        <div className="inline-flex rounded-lg border border-gray-200 p-0.5 dark:border-gray-700" role="tablist" aria-label="Search">
+        <div className={`inline-flex rounded-lg border border-gray-200 p-0.5 dark:border-gray-700${restricted ? " hidden" : ""}`} role="tablist" aria-label="Search">
           {([["video", "Shows & movies", Clapperboard], ["music", "Music", Music]] as const).map(([id, label, Icon]) => (
             <button key={id} role="tab" aria-selected={type === id} onClick={() => setType(id)}
               className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm ${type === id ? "bg-blue-600 text-white" : "text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"}`}>
@@ -325,6 +327,7 @@ export default function Search() {
 }
 
 function TorrentSearch() {
+  const restricted = isRestricted();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialQ = searchParams.get("q") ?? "";
 
@@ -378,6 +381,11 @@ function TorrentSearch() {
     setError(null);
     setShowHistory(false);
     loadTitles(q);
+    if (restricted) {                               // titles only: no torrent results
+      setSearchHistory((prev) => pushHistory(q, prev));
+      setLoading(false);
+      return;
+    }
     try {
       const [res, p] = await Promise.all([
         api.search(q, indexer, quality, codec, filterAdult),
@@ -522,7 +530,7 @@ function TorrentSearch() {
       </div>
 
       {/* Filters row */}
-      <div className="mb-4 flex flex-wrap items-center gap-3">
+      <div className={`mb-4 flex flex-wrap items-center gap-3${restricted ? " hidden" : ""}`}>
         <div className="flex items-center gap-1.5">
           <label className="text-xs font-medium text-gray-500 dark:text-gray-400">Quality</label>
           <select value={quality} onChange={(e) => setQuality(e.target.value)} className={CTRL}>
@@ -668,7 +676,7 @@ function TorrentSearch() {
           <p>All {results.length} result{results.length !== 1 ? "s" : ""} filtered out. Try lowering the Min seeds threshold.</p>
         </div>
       )}
-      {!loading && results.length === 0 && query && !error && (
+      {!loading && results.length === 0 && query && !error && !restricted && (
         <div className="py-16 text-center text-gray-400 dark:text-gray-600">
           <SearchIcon className="mx-auto mb-3 h-10 w-10 opacity-30" />
           <p>No downloads found. Try a different query or source.</p>

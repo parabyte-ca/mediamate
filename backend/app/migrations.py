@@ -119,6 +119,8 @@ MIGRATIONS: list[tuple[str, str | None]] = [
     ("ALTER TABLE music_lib_albums ADD COLUMN upgrade_dismissed_at DATETIME", None),
     ("ALTER TABLE watchlist ADD COLUMN save_to_confirmed BOOLEAN NOT NULL DEFAULT 0", None),
     ("ALTER TABLE music_lib_albums ADD COLUMN added_at DATETIME", None),
+    ("ALTER TABLE people ADD COLUMN age_group VARCHAR NOT NULL DEFAULT 'adult'", None),
+    ("ALTER TABLE people ADD COLUMN pin_hash VARCHAR", None),
 ]
 
 

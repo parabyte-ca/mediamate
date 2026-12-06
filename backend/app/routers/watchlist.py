@@ -4,6 +4,7 @@ import threading
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
 from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
@@ -21,7 +22,7 @@ from ..schemas import (
     WatchlistUpdate,
 )
 
-from ..services import people, show_metadata, tvmaze, watchlist_add
+from ..services import age, people, show_metadata, tvmaze, watchlist_add
 from ..services.calendar_view import build_guide
 from ..services.grab import grab_episode
 
@@ -48,6 +49,11 @@ def get_watchlist(request: Request, who: str = Query("mine"), db: Session = Depe
     if who != "all" and me is not None:
         q = q.filter(WatchlistItem.id.in_(people.followed_by(db, me.id)))
     items = q.order_by(WatchlistItem.created_at.desc()).all()
+    if people.level(db, request) == people.KID:
+        hide = age.hidden_items(db)
+        items = [i for i in items if i.id not in hide and i.kind != "artist"]
+    elif people.level(db, request) == people.TEEN:
+        items = [i for i in items if i.kind != "artist"]
     fol = people.followers(db, [i.id for i in items])
     out = []
     days = movies.keep_days(db)
@@ -182,9 +188,26 @@ async def create_watchlist_item(item: WatchlistCreate, request: Request, db: Ses
     return db_item
 
 
+def _kid_hidden(db: Session, request: Request, item: WatchlistItem) -> bool:
+    return people.level(db, request) == people.KID and age.mature_item(db, item)
+
+
+async def _restrict_add(db: Session, request: Request, item: WatchlistItem, created: bool) -> None:
+    """A kid can't add or follow a Mature title (a new one is removed again)."""
+    if people.level(db, request) != people.KID:
+        return
+    if await run_in_threadpool(age.mature_item, db, item, True):
+        if created:
+            db.delete(item)
+            db.commit()
+        raise HTTPException(status_code=403, detail="That one isn't available on your profile.")
+
+
 @router.post("/watchlist/from-tvmaze", response_model=WatchlistOut, status_code=201)
 async def add_from_tvmaze(body: AddFromTvmazeRequest, request: Request, db: Session = Depends(get_db)):
     """Add a show picked from Browse, starting at its next new episode or the beginning."""
+    if people.level(db, request) != people.ADULT:          # kids and teens: Automatic, defaults
+        body.profile_id, body.download_path_id = None, None
     if body.profile_id is not None:
         _require_profile(db, body.profile_id)  # an explicit choice must exist
     _require_download_folder(db, body.download_path_id)
@@ -198,9 +221,11 @@ async def add_from_tvmaze(body: AddFromTvmazeRequest, request: Request, db: Sess
         existing = db.query(WatchlistItem).filter(WatchlistItem.tvmaze_id == body.tvmaze_id).first()
         if existing is None:
             raise HTTPException(status_code=409, detail="That show is already on your watchlist.")
+        await _restrict_add(db, request, existing, created=False)
         return _join(db, existing, me, "show")
     except watchlist_add.ShowNotFound:
         raise HTTPException(status_code=404, detail="TVMaze could not find that show.")
+    await _restrict_add(db, request, item, created=True)
     people.follow(db, item.id, me.id)
     return item
 
@@ -209,6 +234,8 @@ async def add_from_tvmaze(body: AddFromTvmazeRequest, request: Request, db: Sess
 async def add_from_tmdb(body: AddFromTmdbRequest, request: Request, db: Session = Depends(get_db)):
     """Add a movie picked from Browse or the Add form. It waits for its digital release."""
     from ..services import tmdb
+    if people.level(db, request) != people.ADULT:          # kids and teens: Automatic, defaults
+        body.profile_id, body.download_path_id, body.audience = None, None, None
     if body.profile_id is not None:
         _require_profile(db, body.profile_id)
     _require_download_folder(db, body.download_path_id)
@@ -223,9 +250,11 @@ async def add_from_tmdb(body: AddFromTmdbRequest, request: Request, db: Session 
                                                   WatchlistItem.kind == "movie").first()
         if existing is None:
             raise HTTPException(status_code=409, detail="That movie is already on your watchlist.")
+        await _restrict_add(db, request, existing, created=False)
         return _join(db, existing, me, "movie")
     except tmdb.TMDBUnavailable as exc:
         raise HTTPException(status_code=502, detail=f"Could not reach TMDB ({exc}). Try again in a moment.")
+    await _restrict_add(db, request, item, created=True)
     people.follow(db, item.id, me.id)
     return item
 
@@ -241,7 +270,7 @@ def _join(db: Session, item: WatchlistItem, me, what: str):
 @router.post("/watchlist/{item_id}/follow", response_model=WatchlistOut)
 def follow_item(item_id: int, request: Request, db: Session = Depends(get_db)):
     item = db.get(WatchlistItem, item_id)
-    if item is None:
+    if item is None or _kid_hidden(db, request, item):
         raise HTTPException(status_code=404, detail="Item not found")
     people.ensure_owner(db)                  # an item nobody follows yet is the owner's
     people.follow(db, item.id, people.acting(db, request).id)
@@ -397,10 +426,10 @@ async def trigger_show_status_check(db: Session = Depends(get_db)):
 
 
 @router.get("/watchlist/{item_id}/guide")
-async def get_episode_guide(item_id: int, db: Session = Depends(get_db)):
+async def get_episode_guide(item_id: int, request: Request, db: Session = Depends(get_db)):
     """Every known episode of the show: downloaded, missing, or still to air."""
     item = db.query(WatchlistItem).filter(WatchlistItem.id == item_id).first()
-    if not item:
+    if not item or _kid_hidden(db, request, item):
         raise HTTPException(status_code=404, detail="Item not found")
     if not item.tvmaze_id and not item.poster_url:
         # Shows added before TVMaze matching existed: try once now.
@@ -446,9 +475,10 @@ def trigger_full_scan():
 
 
 @router.get("/watchlist/{item_id}/episodes", response_model=list[WatchlistEpisodeOut])
-def get_episodes(item_id: int, db: Session = Depends(get_db)):
+def get_episodes(item_id: int, request: Request, db: Session = Depends(get_db)):
     """Return all episode records for a watchlist item, ordered season/episode asc."""
-    if not db.query(WatchlistItem).filter(WatchlistItem.id == item_id).first():
+    item = db.query(WatchlistItem).filter(WatchlistItem.id == item_id).first()
+    if not item or _kid_hidden(db, request, item):
         raise HTTPException(status_code=404, detail="Item not found")
     return (
         db.query(WatchlistEpisode)

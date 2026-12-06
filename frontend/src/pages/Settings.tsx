@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { AlertCircle, Camera, CheckCircle2, Compass, Copy, RefreshCw, Download, Edit2, FolderOpen, Loader2, MinusCircle, Plus, Save, Star, Stethoscope, Trash2, Upload, XCircle } from "lucide-react";
-import { api, SECRET_MASK, type DownloadPath, type FolderRole, type FolderTarget, type FolderSuggestion, type FolderTest, type JackettTestResult, type TraktResult, type TraktStatus, type JellyfinTestResult, type ProfileInput, type QualityProfile, type PlexLibrary, type PlexTestResult, type PlexSyncStatus, type RestoreResponse, type Settings as SettingsType } from "../api/client";
+import { api, PERSON_TOKEN_KEY, SECRET_MASK, type DownloadPath, type FolderRole, type FolderTarget, type FolderSuggestion, type FolderTest, type JackettTestResult, type TraktResult, type TraktStatus, type JellyfinTestResult, type ProfileInput, type QualityProfile, type PlexLibrary, type PlexTestResult, type PlexSyncStatus, type RestoreResponse, type Settings as SettingsType } from "../api/client";
 import { authStore } from "../auth";
 import { PALETTES, useTheme, type Theme } from "../ThemeContext";
 import { Avatar, usePeople } from "../people";
-import type { DigestSend, ShareLink } from "../api/client";
+import type { AgeGroup, DigestSend, Person, ShareLink } from "../api/client";
 import ImportPanel from "../components/ImportPanel";
 import { startTour } from "../components/Tour";
 import MediaSettings from "../components/MediaSettings";
@@ -359,10 +359,52 @@ function SharingSection({ publicUrl, onPublicUrl }: { publicUrl: string; onPubli
 
 const PERSON_COLORS = ["#2563eb", "#db2777", "#16a34a", "#d97706", "#7c3aed", "#0891b2"];
 
+const AGE_LABEL: Record<AgeGroup, string> = { adult: "Adult", teen: "Teen (16–17)", kid: "Kid (under 16)" };
+
+/** An adult's PIN: set, change or (while there are no kid/teen profiles) remove. */
+function PinControl({ person, isMe, kidsExist, run }: {
+  person: Person; isMe: boolean; kidsExist: boolean; run: (fn: () => Promise<unknown>) => Promise<void>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [pin, setPin] = useState("");
+  const save = () => run(async () => {
+    await api.people.update(person.id, { pin });
+    if (isMe) {                                      // a new PIN signs devices out of this profile: sign back in here
+      const r = await api.people.select(person.id, pin);
+      try { localStorage.setItem(PERSON_TOKEN_KEY, r.token); } catch { /* */ }
+    }
+    setPin(""); setOpen(false);
+  });
+  if (!open) {
+    return (
+      <span className="flex items-center gap-2 text-xs">
+        <button onClick={() => setOpen(true)} className="text-blue-600 hover:underline dark:text-blue-400">
+          {person.has_pin ? "Change PIN" : "Set PIN"}
+        </button>
+        {person.has_pin && !kidsExist && (
+          <button onClick={() => run(() => api.people.update(person.id, { clear_pin: true }))} className="text-gray-500 hover:underline">Remove PIN</button>
+        )}
+      </span>
+    );
+  }
+  return (
+    <span className="flex items-center gap-1.5">
+      <input autoFocus type="password" inputMode="numeric" pattern="[0-9]*" maxLength={8} value={pin} placeholder="4–8 digits"
+             aria-label={`New PIN for ${person.name}`} onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))}
+             className="w-28 py-1 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-2 text-sm text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500" />
+      <button onClick={save} disabled={pin.length < 4} className="rounded-lg bg-blue-600 px-2 py-1 text-xs font-medium text-white disabled:opacity-50">Save</button>
+      <button onClick={() => { setOpen(false); setPin(""); }} className="text-xs text-gray-500 hover:underline">Cancel</button>
+    </span>
+  );
+}
+
 function PeopleSection() {
   const { people, me, choose, reload } = usePeople();
   const [name, setName] = useState("");
+  const [newAge, setNewAge] = useState<AgeGroup>("adult");
+  const [newPin, setNewPin] = useState("");
   const [err, setErr] = useState<string | null>(null);
+  const kidsExist = people.some((p) => p.age_group !== "adult");
   const run = async (fn: () => Promise<unknown>) => {
     setErr(null);
     try { await fn(); await reload(); } catch (e) { setErr((e as Error).message); }
@@ -373,6 +415,12 @@ function PeopleSection() {
         Everyone shares one library and one set of downloads. Each person sees the shows and movies they follow
         (Watchlist and Calendar → Mine) and gets phone alerts for those. Each phone or browser remembers who's using it;
         switch from the menu. System alerts (updates, disk space) go to the owner.
+      </p>
+      <p className="mb-3 text-xs text-gray-500 dark:text-gray-400">
+        <strong>Kids and teens</strong> only see Calendar, Watchlist, Browse and Search (shows and movies, no downloads list),
+        can add titles, and can't change anything else. Kids under 16 never see Mature titles (the same rule as the
+        Mature folders); teens do, but never adult content. Once there's a kid or teen, every adult needs a PIN, and
+        switching to an adult asks for it.
       </p>
       <ul className="space-y-2">
         {people.map((p) => (
@@ -390,6 +438,12 @@ function PeopleSection() {
                      onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== p.name && run(() => api.people.update(p.id, { name: e.target.value.trim() }))}
                      className={`${FIELD} min-w-0 flex-1`} />
               {p.is_owner && <span className="shrink-0 rounded-full bg-gray-100 dark:bg-gray-800 px-2 py-0.5 text-[11px] text-gray-500">Owner</span>}
+              <select value={p.age_group} disabled={p.is_owner} aria-label={`Age group for ${p.name}`}
+                      title={p.is_owner ? "The owner is always an adult" : undefined}
+                      onChange={(e) => run(() => api.people.update(p.id, { age_group: e.target.value as AgeGroup }))}
+                      className="shrink-0 py-1.5 text-xs rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-2 text-sm text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                {(["adult", "teen", "kid"] as const).map((g) => <option key={g} value={g}>{AGE_LABEL[g]}</option>)}
+              </select>
             </div>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
               <div className="flex gap-1.5" role="radiogroup" aria-label={`Colour for ${p.name}`}>
@@ -401,6 +455,7 @@ function PeopleSection() {
               {p.avatar_url && (
                 <button onClick={() => run(() => api.people.removeAvatar(p.id))} className="text-xs text-gray-500 hover:underline">Remove picture</button>
               )}
+              {p.age_group === "adult" && <PinControl person={p} isMe={me?.id === p.id} kidsExist={kidsExist} run={run} />}
               {me?.id === p.id
                 ? <span className="text-xs text-green-600 dark:text-green-400">This device</span>
                 : <button onClick={() => choose(p.id)} className="text-xs text-blue-600 hover:underline dark:text-blue-400">Use on this device</button>}
@@ -412,8 +467,21 @@ function PeopleSection() {
           </li>
         ))}
       </ul>
-      <form className="mt-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (name.trim()) run(async () => { await api.people.add(name.trim()); setName(""); }); }}>
+      <form className="mt-3 flex flex-wrap gap-2" onSubmit={(e) => {
+        e.preventDefault();
+        if (name.trim()) run(async () => {
+          await api.people.add(name.trim(), { age_group: newAge, ...(newAge === "adult" && newPin ? { pin: newPin } : {}) });
+          setName(""); setNewPin("");
+        });
+      }}>
         <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Add a person, e.g. T" className={`${FIELD} max-w-xs`} />
+        <select value={newAge} onChange={(e) => setNewAge(e.target.value as AgeGroup)} aria-label="Age group" className="py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-2 text-sm text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500">
+          {(["adult", "teen", "kid"] as const).map((g) => <option key={g} value={g}>{AGE_LABEL[g]}</option>)}
+        </select>
+        {newAge === "adult" && kidsExist && (
+          <input type="password" inputMode="numeric" maxLength={8} value={newPin} placeholder="Their PIN"
+                 onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ""))} aria-label="PIN for the new adult" className="w-28 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-2 text-sm text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        )}
         <button type="submit" disabled={!name.trim()} className="rounded-lg border border-gray-300 dark:border-gray-600 px-3 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 disabled:opacity-50">Add</button>
       </form>
       {err && <p className="mt-2 text-xs text-red-600 dark:text-red-400">{err}</p>}

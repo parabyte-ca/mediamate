@@ -34,7 +34,7 @@ AUTORRENT_TABLES = ("watchlist", "downloads", "settings")
 FILESPLITTER_TABLES = ("files", "jobs", "settings")
 
 # Never copied: they belong to this install.
-SKIP_SETTINGS = {"session_secret", "secret_key"}
+SKIP_SETTINGS = {"session_secret", "secret_key", "person_secret"}
 # AuTorrent settings are copied only when MediaMate has the same setting (its
 # defaults list), minus ones that describe AuTorrent itself rather than your
 # preferences. Version, update and upgrade state, caches and "last run" markers

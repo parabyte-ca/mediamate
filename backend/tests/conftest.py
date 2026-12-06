@@ -53,3 +53,11 @@ def _testclient_from_home(monkeypatch):
             return "cf-connecting-ip" not in request.headers
         return real(request)
     monkeypatch.setattr(auth, "from_home", from_home)
+
+
+@pytest.fixture(autouse=True)
+def _no_kid_profiles_leak():
+    """The request gate caches whether kid/teen profiles exist; reset it between tests."""
+    yield
+    from app.services import people
+    people._restricted_flag = False

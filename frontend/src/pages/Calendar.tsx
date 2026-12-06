@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Avatar, usePeople } from "../people";
 import { Link } from "react-router-dom";
 import { CalendarDays, CheckCircle2, Clock, Loader2, Search } from "lucide-react";
-import { api, type CalendarEntry } from "../api/client";
+import { api, isRestricted, type CalendarEntry } from "../api/client";
 import Poster from "../components/Poster";
 import { fmtDayHeading, fmtTime } from "../utils";
 
@@ -146,7 +146,7 @@ export default function Calendar() {
                         {e.status === "downloaded" && <CheckCircle2 className="h-3 w-3" />}
                         {st.label}
                       </span>
-                      {e.status === "missing" ? (
+                      {e.status === "missing" && !isRestricted() ? (
                         <button
                           onClick={() => search(e)}
                           disabled={busy !== null}

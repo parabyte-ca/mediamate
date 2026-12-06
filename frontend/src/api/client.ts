@@ -13,12 +13,29 @@ function _authHeader(): Record<string, string> {
 /** Who this device belongs to (Settings → People); sent so the watchlist and
  *  calendar show their shows, and new items are followed by them. */
 export const PERSON_KEY = "mm-person";
+/** The signed "<id>.<signature>" the server gave this device for its person (select). */
+export const PERSON_TOKEN_KEY = "mm-person-token";
+/** adult | teen | kid, as the server last said (kids and teens see four pages). */
+export const LEVEL_KEY = "mm-level";
 export function currentPersonId(): number | null {
   try { const v = localStorage.getItem(PERSON_KEY); return v ? Number(v) : null; } catch { return null; }
 }
+export function personToken(): string | null {
+  try { return localStorage.getItem(PERSON_TOKEN_KEY) || null; } catch { return null; }
+}
+export function savedLevel(): "adult" | "teen" | "kid" {
+  try { const v = localStorage.getItem(LEVEL_KEY); return v === "teen" || v === "kid" ? v : "adult"; } catch { return "adult"; }
+}
+export const isRestricted = () => savedLevel() !== "adult";
 function _personHeader(): Record<string, string> {
-  const id = currentPersonId();
+  const token = personToken();
+  if (token) return { "X-Person": token };
+  const id = currentPersonId();                    // from before tokens (fine until there are kids)
   return id ? { "X-Person": String(id) } : {};
+}
+/** Who this device is, for URLs an <img>/<video>/EventSource loads (no headers there). */
+export function personParam(): string | null {
+  return personToken() ?? (currentPersonId() ? String(currentPersonId()) : null);
 }
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
@@ -53,6 +70,8 @@ function withToken(path: string, v?: string | null): string {
   const p = new URLSearchParams();
   const token = authStore.getToken();
   if (token) p.set("token", token);
+  const who = personParam();
+  if (who) p.set("person", who);
   if (v) p.set("v", v);
   const q = p.toString();
   return `${BASE}${path}${q ? `?${q}` : ""}`;
@@ -114,6 +133,8 @@ function tokenQuery(extra: Record<string, string>): string {
   const p = new URLSearchParams(extra);
   const token = authStore.getToken();
   if (token) p.set("token", token);
+  const who = personParam();
+  if (who) p.set("person", who);
   return p.toString();
 }
 
@@ -128,7 +149,12 @@ export interface PublicShare {
   tracks?: { n: number; title: string; artist: string | null; duration_sec: number | null }[];
 }
 
-export interface Person { id: number; name: string; color: string; is_owner: boolean; avatar_url: string | null }
+export type AgeGroup = "adult" | "teen" | "kid";
+export interface Person {
+  id: number; name: string; color: string; is_owner: boolean; avatar_url: string | null;
+  age_group: AgeGroup; has_pin: boolean;
+}
+export interface WhoAmI { person: Person | null; level: AgeGroup; restricted: boolean; kids_exist: boolean }
 
 export interface BrowseRelease {
   mbid: string; title: string; artist: string; artist_mbids: string[]; date: string | null; type: string;
@@ -1215,6 +1241,8 @@ export const api = {
       const p = new URLSearchParams();
       const token = authStore.getToken();
       if (token) p.set("token", token);
+      const who = personParam();
+      if (who) p.set("person", who);
       if (download) p.set("download", "1");
       const q = p.toString();
       return `${BASE}/media/files/${id}/stream${q ? `?${q}` : ""}`;
@@ -1224,6 +1252,8 @@ export const api = {
       const p = new URLSearchParams();
       const token = authStore.getToken();
       if (token) p.set("token", token);
+      const who = personParam();
+      if (who) p.set("person", who);
       if (v) p.set("v", v);
       const q = p.toString();
       return `${BASE}/media/files/${id}/thumb${q ? `?${q}` : ""}`;
@@ -1233,6 +1263,8 @@ export const api = {
       const p = new URLSearchParams();
       const token = authStore.getToken();
       if (token) p.set("token", token);
+      const who = personParam();
+      if (who) p.set("person", who);
       if (start > 0) p.set("start", String(Math.floor(start)));
       const q = p.toString();
       return `${BASE}/media/files/${id}/play${q ? `?${q}` : ""}`;
@@ -1287,15 +1319,21 @@ export const api = {
 
   people: {
     list: () => req<Person[]>("/people"),
-    add: (name: string) => req<Person>("/people", { method: "POST", body: JSON.stringify({ name }) }),
-    update: (id: number, data: { name?: string; color?: string }) =>
+    me: () => req<WhoAmI>("/people/me"),
+    /** Use this device as someone (an adult with a PIN needs it); returns its token. */
+    select: (id: number, pin?: string) =>
+      req<{ token: string; person: Person }>(`/people/${id}/select`, { method: "POST", body: JSON.stringify(pin ? { pin } : {}) }),
+    add: (name: string, extra: { age_group?: AgeGroup; pin?: string } = {}) =>
+      req<Person>("/people", { method: "POST", body: JSON.stringify({ name, ...extra }) }),
+    update: (id: number, data: { name?: string; color?: string; age_group?: AgeGroup; pin?: string; clear_pin?: boolean }) =>
       req<Person>(`/people/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
     remove: (id: number) => req<{ ok: boolean }>(`/people/${id}`, { method: "DELETE" }),
     /** The picture's URL for an <img> (adds the login token for access from outside). */
     avatarSrc: (p: Person) => {
       if (!p.avatar_url) return null;
       const token = authStore.getToken();
-      return `${p.avatar_url}${token ? `&token=${encodeURIComponent(token)}` : ""}`;
+      const who = personParam();
+      return `${p.avatar_url}${token ? `&token=${encodeURIComponent(token)}` : ""}${who ? `&person=${encodeURIComponent(who)}` : ""}`;
     },
     setAvatar: async (id: number, file: File): Promise<Person> => {
       const form = new FormData();

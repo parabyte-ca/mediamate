@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { authStore } from "./auth";
+import { isRestricted, personParam } from "./api/client";
 
 // One shared EventSource for the whole app (GET /api/events). The browser
 // reconnects on its own and resumes with Last-Event-ID; if the stream is closed
@@ -29,8 +30,13 @@ export function EventsProvider({ children }: { children: React.ReactNode }) {
     let stopped = false;
 
     const open = () => {
+      if (isRestricted()) return;                 // kid and teen profiles get no live feed
+      const q = new URLSearchParams();
       const token = authStore.getToken();
-      source = new EventSource(token ? `/api/events?token=${encodeURIComponent(token)}` : "/api/events");
+      if (token) q.set("token", token);
+      const who = personParam();
+      if (who) q.set("person", who);
+      source = new EventSource(`/api/events${q.toString() ? `?${q}` : ""}`);
       source.onopen = () => {
         attempt = 0;
         setConnected(true);

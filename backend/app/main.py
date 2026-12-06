@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from .database import SessionLocal
 from .migrations import run_migrations
 from .middleware.auth import AuthMiddleware
+from .middleware.restrict import RestrictMiddleware
 from .models import Setting
 from .routers import (
     activity, auth, backup, browse, calendar, doctor, downloads, events, health, history, importer, insights, media, music,
@@ -110,6 +111,15 @@ async def lifespan(app: FastAPI):
 
     db = SessionLocal()
     try:
+        from .services import people as _people
+        _people.refresh_restricted(db)               # the request gate's fast path
+    except Exception:
+        logging.getLogger(__name__).exception("Couldn't read the People list")
+    finally:
+        db.close()
+
+    db = SessionLocal()
+    try:
         from .services import insights as _insights
         added = _insights.sync_history(db)
         if added:
@@ -171,6 +181,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 # AuthMiddleware is added after CORSMiddleware so CORS pre-flights are exempt
+app.add_middleware(RestrictMiddleware)            # inner: runs after the login check
 app.add_middleware(AuthMiddleware)
 # Outermost: no JSON response leaves with a secret in it (security audit 2)
 app.add_middleware(ScrubMiddleware)

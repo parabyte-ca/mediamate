@@ -14,8 +14,22 @@ def _norm(name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", name.lower())
 
 
+async def _kid_titles(db: Session, request: Request, kind: str, rows: list, name_key: str, year_of) -> list:
+    """Under-16 profiles don't see Mature titles (rating lookups run off the event loop)."""
+    from starlette.concurrency import run_in_threadpool
+    from ..services import age, people
+    if people.level(db, request) != people.KID:
+        return rows
+    return await run_in_threadpool(age.filter_titles, db, kind, rows, name_key, year_of)
+
+
+def _year(v) -> int | None:
+    s = str(v or "")[:4]
+    return int(s) if s.isdigit() else None
+
+
 @router.get("/browse")
-async def browse(q: str = "", db: Session = Depends(get_db)):
+async def browse(request: Request, q: str = "", db: Session = Depends(get_db)):
     """Shows airing soon (default) or a TVMaze search, flagged if already on the watchlist."""
     row = db.query(Setting).filter(Setting.key == "browse_country").first()
     country = browse_service.valid_country(row.value if row else None)
@@ -39,11 +53,12 @@ async def browse(q: str = "", db: Session = Depends(get_db)):
         wid = by_id.get(show["tvmaze_id"]) or by_name.get(_norm(show["name"]))
         show["watchlist_id"] = wid
         show["on_watchlist"] = wid is not None
+    shows = await _kid_titles(db, request, "tv", shows, "name", lambda s: _year(s.get("premiered")))
     return {"mode": mode, "country": country, "shows": shows}
 
 
 @router.get("/browse/movies")
-async def browse_movies(q: str = "", list: str = "popular", db: Session = Depends(get_db)):
+async def browse_movies(request: Request, q: str = "", list: str = "popular", db: Session = Depends(get_db)):
     """Popular / in theatres / coming soon movies, or a search (TMDB), flagged if already in the library."""
     from ..services import organise, ratings, tmdb
     from ..services.media import store
@@ -76,6 +91,7 @@ async def browse_movies(q: str = "", list: str = "popular", db: Session = Depend
         m["in_library"] = bool(years) and (m["year"] is None or m["year"] in years or None in years)
         # Age rating when we already know it (no extra lookups for a whole list).
         m["certification"] = ratings.certification(db, "movie", m["title"], m["year"], lookup=False)
+    movies = await _kid_titles(db, request, "movie", movies, "title", lambda m: m.get("year"))
     return {"need_key": False, "movies": movies, "list": "search" if query else list, "country": country}
 
 

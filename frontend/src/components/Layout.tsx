@@ -1,7 +1,7 @@
 import { PlayerProvider, PlayerSpacer } from "./MusicPlayer";
 import { UpdateBar } from "./UpdateBar";
 import { useState, useEffect } from "react";
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   Activity,
   AlertTriangle,
@@ -27,14 +27,14 @@ import {
 import AppLogo from "./AppLogo";
 import { PALETTES, useTheme, type Theme } from "../ThemeContext";
 import { authStore } from "../auth";
-import { api } from "../api/client";
+import { api, isRestricted } from "../api/client";
 import OnboardingWizard from "./OnboardingWizard";
 import Tour, { TOUR_EVENT, tourSeen } from "./Tour";
 import StatusPill from "./StatusPill";
 import { PersonSwitcher, usePeople } from "../people";
 import CommandPalette from "./CommandPalette";
 
-const nav = [
+const NAV = [
   // mobile: a tab in the phone's bottom bar; the rest live under its "More" tab.
   // The desktop sidebar mirrors this: the tabs first, then a "More" group.
   { to: "/search",    label: "Search",    icon: Search,        mobile: true  },
@@ -49,6 +49,10 @@ const nav = [
   { to: "/updates",   label: "Updates",   icon: ArrowUpCircle, mobile: false },
 ];
 
+/** Kid and teen profiles: these four pages only (the server enforces it too). */
+const KID_PAGES = ["/search", "/watchlist", "/browse", "/calendar"];
+const KID_NAV = NAV.filter((n) => KID_PAGES.includes(n.to)).map((n) => ({ ...n, mobile: true }));
+
 const themeButtons: { value: Theme; icon: typeof Sun; title: string }[] = [
   { value: "light",  icon: Sun,     title: "Light theme"  },
   { value: "system", icon: Monitor, title: "System theme" },
@@ -62,6 +66,12 @@ export default function Layout() {
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const { pathname } = useLocation();
+  const restricted = isRestricted();              // a change of profile reloads the page
+  useEffect(() => {
+    if (restricted) document.documentElement.dataset.kid = "1";
+    else delete document.documentElement.dataset.kid;
+  }, [restricted]);
+  const nav = restricted ? KID_NAV : NAV;
   const more = nav.filter((n) => !n.mobile);
   const onMorePage = more.some((n) => pathname.startsWith(n.to));
   useEffect(() => setMoreOpen(false), [pathname]);
@@ -91,6 +101,7 @@ export default function Layout() {
   }, []);
 
   useEffect(() => {
+    if (restricted) return;
     api.updates.status()
       .then((s) => setUpdateAvailable(s.update_available))
       .catch(() => {});
@@ -118,9 +129,10 @@ export default function Layout() {
   const [wizardChecked, setWizardChecked] = useState(false);
 
   useEffect(() => {
+    if (restricted) return;                           // no setup wizard or tour on kid/teen profiles
     api.onboarding.status().then((s) => setOnboarding(s.needed)).catch(() => {})
       .finally(() => setWizardChecked(true));
-  }, []);
+  }, [restricted]);
 
   const { people, me } = usePeople();
   const whoKnown = people.length > 0 && (people.length < 2 || !!me);   // the "who's using this device?" question is answered
@@ -139,6 +151,7 @@ export default function Layout() {
   const [lowSpace, setLowSpace] = useState<{ name: string; free: number }[]>([]);
 
   useEffect(() => {
+    if (restricted) return;
     const load = () =>
       api.paths.list()
         .then((ps) =>
@@ -175,8 +188,9 @@ export default function Layout() {
   return (
     <PlayerProvider>
     <div className="relative flex h-screen overflow-hidden bg-gray-50 dark:bg-gray-950">
+      {restricted && !KID_PAGES.some((p) => pathname.startsWith(p)) && <Navigate to="/watchlist" replace />}
       {onboarding && <OnboardingWizard onClose={() => setOnboarding(false)} />}
-      <CommandPalette />
+      {!restricted && <CommandPalette />}
       <Tour open={touring} onClose={() => setTouring(false)} many={people.length > 1} />
 
       {/* ── Sidebar (md and above) ──────────────────────────────────────────── */}
@@ -214,12 +228,12 @@ export default function Layout() {
         </div>
 
         {/* Live status pill */}
-        <div className={collapsed ? "pt-3" : "px-3 pt-3"} data-tour="status">
+        {!restricted && <div className={collapsed ? "pt-3" : "px-3 pt-3"} data-tour="status">
           <StatusPill compact={collapsed} />
-        </div>
+        </div>}
 
         {/* Command palette */}
-        <div className={collapsed ? "pt-2" : "px-3 pt-2"}>
+        <div className={collapsed ? "pt-2" : "px-3 pt-2"} hidden={restricted}>
           <button
             onClick={() => window.dispatchEvent(new Event("mediamate:palette"))}
             title={`Search or jump to… (${isMac ? "⌘" : "Ctrl+"}K)`}
@@ -352,12 +366,12 @@ export default function Layout() {
       {/* ── Main content ────────────────────────────────────────────────────── */}
       {/* main-scroll: on mobile adds padding to clear the bottom tab bar     */}
       {/* + iOS safe area; on md+ resets to zero (see index.css)              */}
-      <UpdateBar />
+      {!restricted && <UpdateBar />}
       <main className="flex-1 overflow-y-auto overflow-x-hidden main-scroll">
         <div data-mobile-bar className="sticky top-0 z-30 flex items-center justify-center gap-2 border-b border-gray-200 dark:border-gray-800 bg-gray-50/90 dark:bg-gray-950/90 px-4 py-2 backdrop-blur md:hidden">
           <PersonSwitcher compact />
-          <span data-tour="status"><StatusPill /></span>
-          <button aria-label="Search or jump to…" data-tour="jump" onClick={() => window.dispatchEvent(new Event("mediamate:palette"))}
+          {!restricted && <span data-tour="status"><StatusPill /></span>}
+          <button aria-label="Search or jump to…" data-tour="jump" hidden={restricted} onClick={() => window.dispatchEvent(new Event("mediamate:palette"))}
                   className="rounded-full border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-1.5 text-gray-500">
             <Command className="h-3.5 w-3.5" />
           </button>
@@ -403,7 +417,7 @@ export default function Layout() {
             {label}
           </NavLink>
         ))}
-        <button
+        {more.length > 0 && <button
           type="button"
           onClick={() => setMoreOpen((o) => !o)}
           data-tour="nav-more"
@@ -420,7 +434,7 @@ export default function Layout() {
             )}
           </span>
           More
-        </button>
+        </button>}
       </nav>
 
       {/* ── "More" sheet (mobile): the pages that don't fit in the tab bar ──── */}

@@ -1,4 +1,4 @@
-"""GET /watchlist reports when each item last had something downloaded (for sorting)."""
+"""Watchlist items that have downloaded: last_downloaded (sort), purge, and clean deletes."""
 from datetime import datetime
 
 import pytest
@@ -68,3 +68,49 @@ def test_last_downloaded_takes_the_latest_of_every_source(Session, client):
     assert rows[ids["movie"]]["last_downloaded"].startswith("2026-03-01")   # the movie's own finish wins
     assert rows[ids["artist"]]["last_downloaded"].startswith("2026-04-01")
     assert rows[ids["never"]]["last_downloaded"] is None
+
+
+def test_purge_removes_finished_movies_and_ended_shows_only(Session, client):
+    db = Session()
+    done_movie = _item(db, "Done Movie", kind="movie", completed_at=datetime(2026, 3, 1))
+    pinned = _item(db, "Pinned Movie", kind="movie", completed_at=datetime(2026, 3, 1), keep=True)
+    waiting = _item(db, "Waiting Movie", kind="movie", release_date="2099-01-01")
+    ended = _item(db, "Ended Show", show_status="Ended")
+    ended_none = _item(db, "Ended Nothing", show_status="Ended")
+    running = _item(db, "Running Show", show_status="Running")
+    artist = _item(db, "Artist", kind="artist", mbid="m1")
+    db.add_all([
+        WatchlistEpisode(watchlist_id=ended.id, season=1, episode=1, downloaded_at=datetime(2026, 1, 1)),
+        WatchlistEpisode(watchlist_id=running.id, season=1, episode=1, downloaded_at=datetime(2026, 1, 1)),
+        MusicAlbum(watchlist_id=artist.id, mbid="a1", title="LP", status="done", completed_at=datetime(2026, 4, 1)),
+    ])
+    db.commit()
+    gone = {done_movie.id, ended.id}
+    stay = {pinned.id, waiting.id, ended_none.id, running.id, artist.id}
+    db.close()
+
+    assert {r["id"] for r in client.get("/api/watchlist/purgeable").json()} == gone
+    r = client.post("/api/watchlist/purge-downloaded").json()
+    assert r["removed"] == 2 and set(r["titles"]) == {"Done Movie", "Ended Show"}
+    left = {row["id"] for row in client.get("/api/watchlist?who=all").json()}
+    assert left == stay
+    db = Session()
+    assert db.query(WatchlistEpisode).filter(WatchlistEpisode.watchlist_id == ended.id).count() == 0
+    db.close()
+
+
+def test_startup_clears_orphaned_episode_and_follower_rows(tmp_path):
+    from sqlalchemy import text
+    from app.migrations import run_migrations
+    engine = create_engine(f"sqlite:///{tmp_path / 'o.db'}")
+    run_migrations(engine)
+    with engine.connect() as c:
+        c.execute(text("INSERT INTO watchlist_episodes (watchlist_id, season, episode, downloaded_at) VALUES (999, 1, 1, '2026-01-01')"))
+        c.execute(text("INSERT INTO people (id, name) VALUES (1, 'Me')"))
+        c.execute(text("INSERT INTO watchlist_followers (person_id, watchlist_id) VALUES (1, 999)"))
+        c.commit()
+    run_migrations(engine)
+    with engine.connect() as c:
+        assert c.execute(text("SELECT COUNT(*) FROM watchlist_episodes")).scalar() == 0
+        assert c.execute(text("SELECT COUNT(*) FROM watchlist_followers")).scalar() == 0
+    engine.dispose()

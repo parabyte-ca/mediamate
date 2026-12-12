@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..models import QualityProfile, WatchlistEpisode, WatchlistItem
+from ..services.watchlist_remove import remove_item
 from ..schemas import (
     AddFromTmdbRequest,
     AddFromTvmazeRequest,
@@ -371,15 +372,43 @@ def delete_watchlist_item(item_id: int, request: Request, everyone: bool = Query
         if others:
             people.unfollow(db, item_id, me.id)
             return {"ok": True, "unfollowed": True}
-    from ..models import Download, MusicAlbum
-    album_ids = [a.id for a in db.query(MusicAlbum.id).filter(MusicAlbum.watchlist_id == item_id)]
-    if album_ids:
-        db.query(Download).filter(Download.music_album_id.in_(album_ids)).update(
-            {Download.music_album_id: None}, synchronize_session=False)
-        db.query(MusicAlbum).filter(MusicAlbum.watchlist_id == item_id).delete(synchronize_session=False)
-    db.delete(db_item)
+    remove_item(db, db_item)
     db.commit()
     return {"ok": True}
+
+
+def _purgeable(db: Session) -> list[WatchlistItem]:
+    """Items that are done: finished movies (not pinned) and ended shows that downloaded something.
+    Artists are never done: they keep releasing albums."""
+    from ..services import movies
+    items = db.query(WatchlistItem).filter(WatchlistItem.kind.in_(("movie", "tv"))).all()
+    got = _last_downloaded(db, [i.id for i in items if i.kind == "tv"])
+    done = []
+    for i in items:
+        if i.kind == "movie":
+            if not i.keep and movies.state(db, i) == "downloaded":
+                done.append(i)
+        elif i.show_status == "Ended" and got.get(i.id):
+            done.append(i)
+    return done
+
+
+@router.get("/watchlist/purgeable")
+def purgeable(db: Session = Depends(get_db)):
+    """What "Purge downloaded" would remove, for the confirmation."""
+    return [{"id": i.id, "title": i.title, "kind": i.kind} for i in _purgeable(db)]
+
+
+@router.post("/watchlist/purge-downloaded")
+def purge_downloaded(db: Session = Depends(get_db)):
+    """Remove every done item for everyone. Downloaded files stay in the Library."""
+    done = _purgeable(db)
+    titles = [i.title for i in done]
+    for i in done:
+        remove_item(db, i)
+    db.commit()
+    logger.info("Purged %d downloaded watchlist item(s): %s", len(titles), ", ".join(titles))
+    return {"removed": len(titles), "titles": titles}
 
 
 class MatchRequest(BaseModel):

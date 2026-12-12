@@ -139,3 +139,11 @@ def run_migrations(bind=engine) -> None:
                     conn.commit()
                 except Exception:
                     pass
+        # Deleting a watchlist item used to leave its episodes and followers behind
+        # (SQLite doesn't cascade here). Clear any orphans on every start; it's cheap.
+        for table in ("watchlist_episodes", "watchlist_followers"):
+            try:
+                conn.execute(text(f"DELETE FROM {table} WHERE watchlist_id NOT IN (SELECT id FROM watchlist)"))
+                conn.commit()
+            except Exception:
+                pass

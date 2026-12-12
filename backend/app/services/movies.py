@@ -211,6 +211,7 @@ def removes_on(db, item, days: int | None = None) -> datetime | None:
 def cleanup_finished(db, now: datetime | None = None) -> list[str]:
     """Remove finished movies older than the keep period. Returns their titles."""
     from ..models import WatchlistItem
+    from .watchlist_remove import remove_item
 
     days = keep_days(db)
     if days <= 0:
@@ -222,7 +223,7 @@ def cleanup_finished(db, now: datetime | None = None) -> list[str]:
         when = removes_on(db, item, days)
         if when is not None and when <= now:
             gone.append(item.title)
-            db.delete(item)
+            remove_item(db, item)
     if gone:
         db.commit()
         logger.info("Removed %d finished movie(s) from the watchlist: %s", len(gone), ", ".join(gone))

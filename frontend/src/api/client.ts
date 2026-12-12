@@ -1115,6 +1115,9 @@ export const api = {
       req<{ ok: boolean; unfollowed?: boolean }>(`/watchlist/${id}${everyone ? "?everyone=true" : ""}`, { method: "DELETE" }),
     scan: (id: number) => req(`/watchlist/${id}/scan`, { method: "POST" }),
     scanAll: () => req("/scan", { method: "POST" }),
+    /** Finished movies (not pinned) and ended shows that downloaded something. */
+    purgeable: () => req<{ id: number; title: string; kind: string }[]>("/watchlist/purgeable"),
+    purgeDownloaded: () => req<{ removed: number; titles: string[] }>("/watchlist/purge-downloaded", { method: "POST" }),
     folderReview: () => req<FolderReview>("/watchlist/folder-review"),
     applyFolderReview: (automatic: number[], keep: number[]) =>
       req<{ ok: boolean; changed: number; msg: string }>("/watchlist/folder-review/apply",

@@ -1176,13 +1176,33 @@ export default function Watchlist() {
   const handleDelete = async (id: number) => {
     const it = items.find((i) => i.id === id);
     const others = people.filter((p) => p.id !== me?.id && it?.followers?.includes(p.id));
-    const msg = others.length && me
+    // Anything that has downloaded can be deleted for everyone, whoever added it.
+    const done = !!it?.last_downloaded && it.kind !== "artist";
+    const msg = done
+      ? `Delete ${it?.title} from the watchlist${others.length ? " for everyone" : ""}? What it downloaded stays in the Library.`
+      : others.length && me
       ? `Remove ${it?.title} from your list? ${others.map((p) => p.name).join(" & ")} still follow${others.length === 1 ? "s" : ""} it, so it keeps downloading for them.`
       : it?.kind === "artist" ? `Stop following ${it.title}? Downloaded albums stay in your library.` : "Remove this show from the watchlist?";
     if (!confirm(msg)) return;
-    const r = await api.watchlist.delete(id);
+    const r = await api.watchlist.delete(id, done);
     if (r.unfollowed) showToast("Removed from your list");
     load();
+  };
+
+  const [purging, setPurging] = useState(false);
+  const handlePurge = async () => {
+    setPurging(true);
+    try {
+      const list = await api.watchlist.purgeable();
+      if (!list.length) { showToast("Nothing to purge: no finished movies or ended shows."); return; }
+      const names = list.slice(0, 12).map((i) => `• ${i.title}`).join("\n") + (list.length > 12 ? `\n…and ${list.length - 12} more` : "");
+      if (!confirm(`Remove ${list.length} downloaded item${list.length !== 1 ? "s" : ""} from the watchlist for everyone?\n\n${names}\n\nFinished movies (not pinned) and ended shows. The files stay in the Library.`)) return;
+      const r = await api.watchlist.purgeDownloaded();
+      showToast(`Purged ${r.removed} item${r.removed !== 1 ? "s" : ""}.`);
+      setSelected(new Set());
+      load();
+    } catch (e) { showToast(e instanceof Error ? e.message : "Couldn't purge"); }
+    finally { setPurging(false); }
   };
 
   const handleToggle = async (item: WatchlistItem) => {
@@ -1251,7 +1271,8 @@ export default function Watchlist() {
     if (!confirm(`Delete ${selected.size} selected item${selected.size !== 1 ? "s" : ""}? This cannot be undone.`)) return;
     setBulkWorking(true);
     try {
-      await Promise.all([...selected].map((id) => api.watchlist.delete(id)));
+      const done = new Set(items.filter((i) => i.last_downloaded && i.kind !== "artist").map((i) => i.id));
+      await Promise.all([...selected].map((id) => api.watchlist.delete(id, done.has(id))));
       showToast(`Deleted ${selected.size} item${selected.size !== 1 ? "s" : ""}.`);
       setSelected(new Set());
       load();
@@ -1309,6 +1330,13 @@ export default function Watchlist() {
             <button onClick={() => setReviewOpen(true)}
               className="flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800">
               Check folders
+            </button>
+          )}
+          {items.some((i) => i.kind !== "artist") && (
+            <button onClick={handlePurge} disabled={purging} title="Remove finished movies and ended shows that downloaded"
+              className="flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-50">
+              {purging ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+              Purge downloaded
             </button>
           )}
           <button

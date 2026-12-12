@@ -1031,6 +1031,19 @@ function WatchlistCard({ item, paths, profiles, scanning, selected, onToggleSele
 // ── Main page ─────────────────────────────────────────────────────────────────
 
 const WHO_KEY = "mm-watch-who";
+const SORT_KEY = "mm-watch-sort";
+type Sort = "added" | "downloaded" | "title";
+const SORTS: [Sort, string][] = [["added", "Added"], ["downloaded", "Downloaded"], ["title", "A–Z"]];
+
+/** Items in the chosen order; the server sends them newest-added first. */
+function sortItems(items: WatchlistItem[], sort: Sort): WatchlistItem[] {
+  if (sort === "title") return [...items].sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base" }));
+  if (sort === "downloaded") {
+    const at = (i: WatchlistItem) => (i.last_downloaded ? Date.parse(i.last_downloaded) : -Infinity);
+    return [...items].sort((a, b) => at(b) - at(a));   // stable: never-downloaded keep added order
+  }
+  return items;
+}
 
 /** Who follows an item, and Follow / Unfollow for this person (two or more people). */
 function Followers({ item, onChange }: { item: WatchlistItem; onChange: () => void }) {
@@ -1070,6 +1083,10 @@ export default function Watchlist() {
   const [selected,   setSelected]  = useState<Set<number>>(new Set());
   const [bulkWorking, setBulkWorking] = useState(false);
   const [search,     setSearch]    = useState("");
+  const [sort, setSortState] = useState<Sort>(() => {
+    try { const v = localStorage.getItem(SORT_KEY); return SORTS.some(([k]) => k === v) ? (v as Sort) : "added"; } catch { return "added"; }
+  });
+  const setSort = (v: Sort) => { try { localStorage.setItem(SORT_KEY, v); } catch { /* not remembered */ } setSortState(v); };
   const [params, setParams] = useSearchParams();
   const typeParam = params.get("type");
   const tab: Tab = typeParam === "movies" || typeParam === "tv" || typeParam === "music" ? typeParam : readTab();
@@ -1189,13 +1206,13 @@ export default function Watchlist() {
     movies: items.filter(isMovie).length, music: items.filter(isArtist).length,
   };
   const inTab = items.filter((i) => tab === "all" || tabOf(i) === tab);
-  const filtered = q
+  const filtered = sortItems(q
     ? inTab.filter(
         (i) =>
           i.title.toLowerCase().includes(q) ||
           i.search_query.toLowerCase().includes(q)
       )
-    : inTab;
+    : inTab, sort);
   const noun = tab === "movies" ? "movie" : tab === "tv" ? "show" : tab === "music" ? "artist" : "item";
 
   const toggleSelect = (id: number) => {
@@ -1343,7 +1360,8 @@ export default function Watchlist() {
 
       {/* Search bar */}
       {items.length > 0 && (
-        <div className="mb-4 relative">
+        <div className="mb-4 flex gap-2">
+        <div className="relative min-w-0 flex-1">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400 pointer-events-none" />
           <input
             type="search"
@@ -1352,6 +1370,11 @@ export default function Watchlist() {
             placeholder={tab === "movies" ? "Filter movies…" : tab === "tv" ? "Filter shows…" : tab === "music" ? "Filter artists…" : "Filter shows, movies and artists…"}
             className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 py-2 pl-9 pr-4 text-sm text-gray-900 dark:text-gray-100 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
+        </div>
+          <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Sort by"
+            className="shrink-0 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 px-2 py-2 text-sm text-gray-700 dark:text-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500">
+            {SORTS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+          </select>
         </div>
       )}
 

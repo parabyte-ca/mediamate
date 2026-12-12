@@ -253,6 +253,8 @@ export interface WatchlistItem {
   release_date?: string | null;
   release_kind?: "digital" | "physical" | "estimated" | null;
   completed_at?: string | null;
+  /** Latest episode, movie or album download; null = nothing yet. */
+  last_downloaded?: string | null;
   /** Movies: stay on the watchlist after downloading. */
   keep?: boolean;
   movie_state?: MovieState | null;

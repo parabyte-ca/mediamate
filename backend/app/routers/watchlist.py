@@ -55,11 +55,13 @@ def get_watchlist(request: Request, who: str = Query("mine"), db: Session = Depe
     elif people.level(db, request) == people.TEEN:
         items = [i for i in items if i.kind != "artist"]
     fol = people.followers(db, [i.id for i in items])
+    got = _last_downloaded(db, [i.id for i in items])
     out = []
     days = movies.keep_days(db)
     for item in items:
         row = WatchlistOut.model_validate(item)
         row.followers = fol.get(item.id, [])
+        row.last_downloaded = max((t for t in (got.get(item.id), item.completed_at) if t), default=None)
         if item.kind in ("tv", "movie", None):
             row.save_to = _save_to(db, item)
         if item.kind == "movie":
@@ -86,6 +88,22 @@ def search_movie_now(item_id: int, db: Session = Depends(get_db)):
     except Exception as exc:
         logger.error("Movie grab failed for %r: %s", item.title, exc)
         raise HTTPException(status_code=502, detail=f"Could not start the download: {exc}")
+
+
+def _last_downloaded(db: Session, ids: list[int]) -> dict:
+    """When each item last had something downloaded: an episode, a finished torrent or an album."""
+    from sqlalchemy import func
+    from ..models import DownloadHistory, MusicAlbum, WatchlistEpisode
+    if not ids:
+        return {}
+    got: dict = {}
+    for col, key in ((WatchlistEpisode.downloaded_at, WatchlistEpisode.watchlist_id),
+                     (DownloadHistory.completed_at, DownloadHistory.watchlist_id),
+                     (MusicAlbum.completed_at, MusicAlbum.watchlist_id)):
+        for wid, at in db.query(key, func.max(col)).filter(key.in_(ids), col.isnot(None)).group_by(key):
+            if at and (got.get(wid) is None or at > got[wid]):
+                got[wid] = at
+    return got
 
 
 def _save_to(db: Session, item) -> dict:

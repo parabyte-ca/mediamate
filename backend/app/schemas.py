@@ -148,6 +148,8 @@ class WatchlistOut(BaseModel):
     release_date: Optional[str] = None
     release_kind: Optional[str] = None
     completed_at: Optional[datetime] = None
+    # Filled in by GET /watchlist: the latest episode, movie or album download.
+    last_downloaded: Optional[datetime] = None
     keep: Optional[bool] = False
     # Movies, filled in by GET /watchlist: waiting | looking | downloading | downloaded | paused
     movie_state: Optional[str] = None

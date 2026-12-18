@@ -231,3 +231,27 @@ def _delete_journey(db: Session, j: Journey) -> None:
             db.delete(dl)
     db.delete(j)
     events.publish("journey.removed", {"id": j.id})
+
+
+@router.post("/retry-failed")
+def retry_failed(db: Session = Depends(get_db)):
+    """Queue every failed trim, encode, split or pipeline step again (not downloads:
+    those re-add torrents, so they stay one at a time)."""
+    retried, downloads = 0, 0
+    for (jid,) in db.query(Journey.id).filter(Journey.status == "failed").all():
+        j = db.query(Journey).filter(Journey.id == jid).first()
+        try:
+            step = _current(db, j)
+            if step["ref"]["type"] not in ("plan", "media_job"):
+                downloads += 1
+                continue
+            retry(jid, db)
+            retried += 1
+        except HTTPException:
+            continue                       # already queued again, or nothing left to retry
+    if retried:
+        journeys.publish_stats(db)
+    msg = f"Queued {retried} step{'' if retried == 1 else 's'} again" if retried else "Nothing to retry"
+    if downloads:
+        msg += f" ({downloads} failed download{'' if downloads == 1 else 's'} left to retry one at a time)"
+    return {"ok": True, "retried": retried, "downloads": downloads, "msg": msg}

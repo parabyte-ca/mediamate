@@ -52,18 +52,39 @@ def test_probe_with_error_valid_video(tmp_path):
     assert result.height == 32
 
 
-def test_probe_with_error_timeout(tmp_path, monkeypatch):
+def test_probe_with_error_timeout_twice_fails(tmp_path, monkeypatch):
     path = tmp_path / "valid.mp4"
     _make_valid_video(str(path))
     monkeypatch.setattr(config, "FFPROBE_TIMEOUT", 60)
+    waits = []
 
     def fake_run(*a, **k):
-        raise subprocess.TimeoutExpired(cmd="ffprobe", timeout=60)
+        waits.append(k["timeout"])
+        raise subprocess.TimeoutExpired(cmd="ffprobe", timeout=k["timeout"])
     monkeypatch.setattr(codec_detector.subprocess, "run", fake_run)
 
     result, err = codec_detector.probe_with_error(str(path))
     assert result is None
-    assert "timed out after 60s" in err
+    assert waits == [60, 180]                      # a second, longer try before giving up
+    assert "timed out twice" in err and "busy" in err
+
+
+def test_probe_with_error_slow_disk_succeeds_on_second_try(tmp_path, monkeypatch):
+    path = tmp_path / "valid.mp4"
+    _make_valid_video(str(path))
+    real_run = subprocess.run
+    calls = []
+
+    def flaky_run(*a, **k):
+        calls.append(k["timeout"])
+        assert k.get("stdin") is subprocess.DEVNULL
+        if len(calls) == 1:
+            raise subprocess.TimeoutExpired(cmd="ffprobe", timeout=k["timeout"])
+        return real_run(*a, **k)
+    monkeypatch.setattr(codec_detector.subprocess, "run", flaky_run)
+
+    result, err = codec_detector.probe_with_error(str(path))
+    assert err is None and result is not None and len(calls) == 2
 
 
 def test_probe_with_error_no_video_stream(tmp_path):

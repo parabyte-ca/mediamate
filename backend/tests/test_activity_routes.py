@@ -154,3 +154,26 @@ def test_remove_and_clear_finished(ctx):
         assert db.query(MediaJob).count() == 0
         # Nothing for backfill to resurrect.
         assert journeys.backfill(db) == 0
+
+
+def test_retry_failed_requeues_media_steps_but_not_downloads(ctx):
+    client, Session = ctx
+    _, trim_job, trim_j = _media_job(status="error", job_type="trim")
+    _, enc_job, enc_j = _media_job(status="error", job_type="encode")
+    _, _, done_j = _media_job(status="done", job_type="split")
+    _, dl_j = _dl(Session, status="failed", magnet_link="magnet:?xt=urn:btih:abc")
+    with Session() as db:
+        assert {j.id for j in db.query(Journey).filter(Journey.status == "failed")} == {trim_j, enc_j, dl_j}
+
+    with patch("app.services.qbittorrent.add_torrent") as add:
+        r = client.post("/api/activity/retry-failed").json()
+    add.assert_not_called()                                    # downloads stay one at a time
+    assert (r["retried"], r["downloads"]) == (2, 1)
+    assert "Queued 2 steps again" in r["msg"]
+    for jid, kind in ((trim_j, "trim"), (enc_j, "encode")):
+        with store.connect() as conn:
+            row = conn.execute("SELECT job_type, status FROM media_jobs WHERE journey_id=:j ORDER BY id DESC",
+                               {"j": jid}).first()
+        assert (row[0], row[1]) == (kind, "queued")
+    # A second click finds nothing new to queue.
+    assert client.post("/api/activity/retry-failed").json()["retried"] == 0

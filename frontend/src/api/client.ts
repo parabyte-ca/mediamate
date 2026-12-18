@@ -1183,6 +1183,8 @@ export const api = {
     retry: (id: number) => req<{ ok: boolean; msg: string }>(`/activity/${id}/retry`, { method: "POST" }),
     remove: (id: number) => req<{ ok: boolean }>(`/activity/${id}`, { method: "DELETE" }),
     clearFinished: () => req<{ ok: boolean; cleared: number }>("/activity/clear-finished", { method: "POST" }),
+    /** Queue every failed trim/encode/split/pipeline step again (downloads stay one at a time). */
+    retryFailed: () => req<{ ok: boolean; retried: number; downloads: number; msg: string }>("/activity/retry-failed", { method: "POST" }),
   },
 
   media: {

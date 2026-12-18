@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Activity as ActivityIcon, AlertTriangle, Loader2, RefreshCw, Trash2 } from "lucide-react";
+import { Activity as ActivityIcon, AlertTriangle, Loader2, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
 import { api, type ActivityFilter, type Journey, type ProgressEvent } from "../api/client";
 import { useEvent, useLiveConnected } from "../events";
 import { fmtAgo, fmtSize } from "../utils";
@@ -149,6 +149,15 @@ export default function Activity() {
     setParams(next, { replace: true });
   };
 
+  const [retrying, setRetrying] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const retryFailed = async () => {
+    setRetrying(true);
+    try { const r = await api.activity.retryFailed(); setNote(r.msg); load(); }
+    catch (e) { setNote(e instanceof Error ? e.message : "Couldn't retry"); }
+    finally { setRetrying(false); setTimeout(() => setNote(null), 5000); }
+  };
+
   const clearFinished = async () => {
     if (!confirm("Remove every finished, failed and cancelled item from Activity?")) return;
     await api.activity.clearFinished();
@@ -168,12 +177,20 @@ export default function Activity() {
                   className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800">
             <RefreshCw className="h-4 w-4" />
           </button>
+          {items.some((j) => j.status === "failed") && (
+            <button onClick={retryFailed} disabled={retrying} title="Queue every failed trim, encode or split again"
+                    className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-gray-300 dark:border-gray-600 px-3 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800 disabled:opacity-50">
+              {retrying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}Retry failed
+            </button>
+          )}
           <button onClick={clearFinished}
                   className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-gray-300 dark:border-gray-600 px-3 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800">
             <Trash2 className="h-3.5 w-3.5" />Clear finished
           </button>
         </div>
       </div>
+
+      {note && <p role="status" className="mb-3 text-sm text-gray-600 dark:text-gray-300">{note}</p>}
 
       {people.length > 1 && me && (
         <div className="mb-3 inline-flex rounded-lg border border-gray-200 dark:border-gray-700 p-0.5" role="tablist" aria-label="Whose downloads">

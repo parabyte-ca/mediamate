@@ -1,8 +1,11 @@
 import json
+import logging
 import subprocess
 import os
 
 from . import config
+
+logger = logging.getLogger(__name__)
 
 
 class ProbeResult:
@@ -30,27 +33,37 @@ def probe_with_error(path: str) -> tuple[ProbeResult | None, str | None]:
     if not os.path.isfile(path):
         return None, f"File not found: {path}"
 
-    try:
-        result = subprocess.run(
-            [
-                # "-v error" (not "quiet") so stderr carries ffprobe's actual diagnostic
-                # (e.g. "moov atom not found") instead of nothing on failure — it never
-                # writes to stdout, so this doesn't affect the JSON parsed below.
-                "ffprobe", "-v", "error",
-                "-print_format", "json",
-                "-show_streams",
-                "-show_format",
-                path,
-            ],
-            capture_output=True, text=True, timeout=config.FFPROBE_TIMEOUT,
-        )
-    except subprocess.TimeoutExpired:
-        return None, (
-            f"ffprobe timed out after {config.FFPROBE_TIMEOUT}s "
-            f"(the file or storage may be slow or unresponsive)"
-        )
-    except OSError as exc:
-        return None, f"Could not run ffprobe: {exc}"
+    cmd = [
+        # "-v error" (not "quiet") so stderr carries ffprobe's actual diagnostic
+        # (e.g. "moov atom not found") instead of nothing on failure — it never
+        # writes to stdout, so this doesn't affect the JSON parsed below.
+        "ffprobe", "-v", "error",
+        "-print_format", "json",
+        "-show_streams",
+        "-show_format",
+        path,
+    ]
+    # A busy disk (an encode or a big download writing to the same pool) can make
+    # ffprobe crawl through a fragmented MP4. One timeout isn't a broken file:
+    # try once more with a longer wait before giving up.
+    waits = (config.FFPROBE_TIMEOUT, config.FFPROBE_TIMEOUT * 3)
+    result = None
+    for attempt, wait in enumerate(waits):
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=wait,
+                                    stdin=subprocess.DEVNULL)
+            break
+        except subprocess.TimeoutExpired:
+            if attempt + 1 < len(waits):
+                logger.warning("ffprobe took over %ss on %s; trying once more (up to %ss)",
+                               wait, path, waits[attempt + 1])
+                continue
+            return None, (
+                f"ffprobe timed out twice ({waits[0]}s, then {wait}s): the disk may be busy "
+                f"or the file unreadable. Retry when the server is quieter."
+            )
+        except OSError as exc:
+            return None, f"Could not run ffprobe: {exc}"
 
     if result.returncode != 0:
         stderr = result.stderr.strip()
